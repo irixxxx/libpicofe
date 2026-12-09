@@ -12,10 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <png.h>
 #include "plat.h"
 #include "readpng.h"
 #include "lprintf.h"
+
+#ifndef NO_LIBPNG
+#include <png.h>
 
 int readpng(void *dest, const char *fname, readpng_what what, int req_w, int req_h)
 {
@@ -307,6 +309,20 @@ end1:
 	fclose(f);
 	return ret;
 }
+
+#else // NO_LIBPNG
+
+int readpng(void *dest, const char *fname, readpng_what what, int req_w, int req_h)
+{
+	return -1;
+}
+
+int writepngpp(const char *fname, unsigned short *src, int w, int h, int pitch)
+{
+	return -1;
+}
+
+#endif // NO_LIBPNG
 
 int writepng(const char *fname, unsigned short *src, int w, int h)
 {
