@@ -15,6 +15,7 @@
 #include "linux/sndout_oss.h"
 #include "linux/sndout_alsa.h"
 #include "sndout_sdl.h"
+#include "3ds/sndout_3ds.h"
 #include "sndout.h"
 
 static int sndout_null_init(void)
@@ -64,6 +65,9 @@ static struct sndout_driver sndout_avail[] =
 #endif
 #ifdef HAVE_OSS
 	SNDOUT_DRIVER(oss),
+#endif
+#ifdef HAVE_3DS
+	SNDOUT_DRIVER(3ds),
 #endif
 	SNDOUT_DRIVER(null)
 };
