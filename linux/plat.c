@@ -221,11 +221,21 @@ void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed)
 		flags &= ~MAP_HUGETLB;
 		ret = mmap(req, size, prot, flags, -1, 0);
 #ifdef MADV_HUGEPAGE
-		if (ret != MAP_FAILED && ((uintptr_t)ret & (2*1024*1024 - 1))) {
-			// try to manually realign assuming bottom-to-top alloc
+		// THP can only use huge pages for aligned parts of the mapping,
+		// so if the kernel didn't align it, overallocate and trim
+		if (ret != MAP_FAILED && ret != req && size >= HUGETLB_PAGESIZE
+		    && ((uintptr_t)ret & (HUGETLB_PAGESIZE - 1))) {
+			uintptr_t start, aligned;
 			munmap(ret, size);
-			ret = (void *)((uintptr_t)ret & ~(2*1024*1024 - 1));
-			ret = mmap(ret, size, prot, flags, -1, 0);
+			ret = mmap(NULL, size + HUGETLB_PAGESIZE, prot, flags, -1, 0);
+			if (ret != MAP_FAILED) {
+				start = (uintptr_t)ret;
+				aligned = (start + HUGETLB_PAGESIZE - 1) & ~(uintptr_t)(HUGETLB_PAGESIZE - 1);
+				if (aligned != start)
+					munmap(ret, aligned - start);
+				munmap((void *)(aligned + size), start + HUGETLB_PAGESIZE - aligned);
+				ret = (void *)aligned;
+			}
 		}
 		if (ret != MAP_FAILED)
 			madvise(ret, size, MADV_HUGEPAGE);
