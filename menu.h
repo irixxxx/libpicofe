@@ -125,6 +125,7 @@ extern int g_menubg_src_pp;
 
 extern int g_autostateld_opt;
 extern int g_alphasort_opt;
+extern int g_menukey_exits_opt; // PBTN_MENU leaves all menus, next entry resumes there
 
 extern int me_mfont_w, me_mfont_h;
 extern int me_sfont_w, me_sfont_h;

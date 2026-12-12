@@ -56,6 +56,14 @@ int g_menubg_src_pp;
 
 int g_autostateld_opt;
 int g_alphasort_opt = 1;
+int g_menukey_exits_opt;
+
+// PBTN_MENU "remember menu page and exit" state (g_menukey_exits_opt)
+static struct {
+	int depth;          // current me_loop_d nesting level (1 = top menu)
+	int unwinding;      // PBTN_MENU pressed, all levels just return
+	int resume_depth;   // level to return to
+} me_mk;
 
 static unsigned char *menu_font_data = NULL;
 static int menu_text_color = 0xfffe; // default to white
@@ -948,6 +956,7 @@ static void debug_menu_loop(void);
 static int me_loop_d(menu_entry *menu, int *menu_sel, void (*draw_prep)(void), void (*draw_more)(void))
 {
 	int ret = 0, inp, sel = *menu_sel, menu_sel_max, redraw = 1;
+	int mk_depth = 0;
 
 	menu_sel_max = me_count(menu) - 1;
 	if (menu_sel_max < 0) {
@@ -957,6 +966,25 @@ static int me_loop_d(menu_entry *menu, int *menu_sel, void (*draw_prep)(void), v
 
 	while ((!menu[sel].enabled || !menu[sel].selectable) && sel < menu_sel_max)
 		sel++;
+
+	if (g_menukey_exits_opt) {
+		mk_depth = ++me_mk.depth;
+
+		/* go back to the submenu that was left with PBTN_MENU last time */
+		if (me_mk.resume_depth > mk_depth) {
+			if (sel == *menu_sel && menu[sel].enabled
+			    && menu[sel].selectable && menu[sel].handler != NULL)
+			{
+				ret = menu[sel].handler(menu[sel].id, PBTN_MOK);
+				menu_sel_max = me_count(menu) - 1;
+			}
+			/* if PBTN_MENU was pressed again, keep the new resume point */
+			if (!me_mk.unwinding)
+				me_mk.resume_depth = 0;
+			if (ret || me_mk.unwinding)
+				goto out;
+		}
+	}
 
 	/* make sure action buttons are not pressed on entering menu */
 	me_draw(menu, sel, NULL);
@@ -993,6 +1021,11 @@ static int me_loop_d(menu_entry *menu, int *menu_sel, void (*draw_prep)(void), v
 		if (menu_error_msg[0] != 0)
 			redraw = 1;
 
+		if ((inp & PBTN_MENU) && mk_depth) {
+			me_mk.unwinding = 1;
+			me_mk.resume_depth = mk_depth;
+			break;
+		}
 		if (inp & (PBTN_MENU|PBTN_MBACK))
 			break;
 
@@ -1028,13 +1061,19 @@ static int me_loop_d(menu_entry *menu, int *menu_sel, void (*draw_prep)(void), v
 			/* require PBTN_MOK for MB_NONE */
 			if (menu[sel].handler != NULL && (menu[sel].beh != MB_NONE || (inp & PBTN_MOK))) {
 				ret = menu[sel].handler(menu[sel].id, inp);
-				if (ret) break;
+				if (ret || me_mk.unwinding) break;
 				menu_sel_max = me_count(menu) - 1; /* might change, so update */
 			}
 		}
 	}
+out:
 	*menu_sel = sel;
 	me_mouse_used = 0;	/* only inherit the flag into direct submenus */
+	if (mk_depth) {
+		me_mk.depth = mk_depth - 1;
+		if (me_mk.depth == 0)
+			me_mk.unwinding = 0;	/* done, back to the game */
+	}
 
 	return ret;
 }
@@ -1760,6 +1799,7 @@ static void key_config_loop(const me_bind_action *opts, int opt_cnt, int player_
 	int i, sel = 0, menu_sel_max = opt_cnt - 1, does_combos = 0;
 	int dev_id, bind_dev_id, dev_count, kc, is_down, mkey;
 	int unbind, bindtype, mask_shift;
+	static int resume_sel, resume_dev_id;
 
 	for (i = 0, dev_id = -1, dev_count = 0; i < IN_MAX_DEVS; i++) {
 		if (in_get_dev_name(i, 1, 0) != NULL) {
@@ -1783,12 +1823,27 @@ static void key_config_loop(const me_bind_action *opts, int opt_cnt, int player_
 	} else
 		bindtype = IN_BINDTYPE_EMU;
 
+	/* resuming after PBTN_MENU exit from here? */
+	if (g_menukey_exits_opt && me_mk.resume_depth > me_mk.depth) {
+		if (resume_sel < opt_cnt)
+			sel = resume_sel;
+		if (resume_dev_id == -1 || in_get_dev_name(resume_dev_id, 0, 0) != NULL)
+			dev_id = resume_dev_id;
+	}
+
 	for (;;)
 	{
 		draw_key_config(opts, opt_cnt, player_idx, sel, dev_id, dev_count, 0);
 		mkey = in_menu_wait(PBTN_UP|PBTN_DOWN|PBTN_LEFT|PBTN_RIGHT
-				|PBTN_MBACK|PBTN_MOK|PBTN_MA2, NULL, 100);
+				|PBTN_MBACK|PBTN_MOK|PBTN_MA2
+				|(g_menukey_exits_opt ? PBTN_MENU : 0), NULL, 100);
 		switch (mkey) {
+			case PBTN_MENU:
+				resume_sel = sel;
+				resume_dev_id = dev_id;
+				me_mk.unwinding = 1;
+				me_mk.resume_depth = me_mk.depth + 1;
+				return;
 			case PBTN_UP:   sel--; if (sel < 0) sel = menu_sel_max; continue;
 			case PBTN_DOWN: sel++; if (sel > menu_sel_max) sel = 0; continue;
 			case PBTN_LEFT:
