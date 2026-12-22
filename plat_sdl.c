@@ -86,6 +86,7 @@ int plat_sdl_change_video_mode(int w, int h, int force)
     return 0;
   }
 
+  // no size alignment here: requirements differ between platform users
   if (w == 0)
     w = prev_w;
   else
@@ -116,7 +117,8 @@ int plat_sdl_change_video_mode(int w, int h, int force)
 
   if (plat_target.vout_method == 0 || (force && (window_w != w || window_h != h
       || plat_target.vout_fullscreen != old_fullscreen
-      || !plat_sdl_screen->format || plat_sdl_screen->format->BitsPerPixel != 16))) {
+      || !plat_sdl_screen || !plat_sdl_screen->format
+      || plat_sdl_screen->format->BitsPerPixel != 16))) {
     Uint32 flags = get_screen_flags();
     int win_w = w;
     int win_h = h;
@@ -129,13 +131,21 @@ int plat_sdl_change_video_mode(int w, int h, int force)
     // XXX: workaround some occasional mysterious deadlock in SDL_SetVideoMode
     SDL_PumpEvents();
 
+    // compare against our own record of the mode, not the SDL surface size:
+    // on Windows (windib) a user window resize updates SDL_VideoSurface->w/h
+    // without resizing pixels/pitch, so trusting it skips the mode set
     if (!plat_sdl_screen || screen_flags != flags ||
+        window_w != win_w || window_h != win_h ||
         plat_sdl_screen->w != win_w || plat_sdl_screen->h != win_h ||
         (!plat_sdl_screen->format || plat_sdl_screen->format->BitsPerPixel != 16))
-      plat_sdl_screen = SDL_SetVideoMode(win_w, win_h, 16, flags);
-    if (plat_sdl_screen == NULL) {
-      fprintf(stderr, "SDL_SetVideoMode failed: %s\n", SDL_GetError());
-      return -1;
+    {
+      SDL_Surface *new_screen = SDL_SetVideoMode(win_w, win_h, 16, flags);
+      if (new_screen == NULL) {
+        // keep the previous surface so callers can fall back to drawing it
+        fprintf(stderr, "SDL_SetVideoMode failed: %s\n", SDL_GetError());
+        return -1;
+      }
+      plat_sdl_screen = new_screen;
     }
     if (vout_mode_gl != -1)
       update_wm_display_window();
@@ -162,8 +172,7 @@ int plat_sdl_change_video_mode(int w, int h, int force)
     }
   }
   else if (plat_target.vout_method == vout_mode_gl) {
-    int sw = plat_sdl_screen->w, sh = plat_sdl_screen->h;
-    plat_sdl_gl_active = (gl_create(window, &gl_quirks, sw, sh) == 0);
+    plat_sdl_gl_active = (gl_create(window, &gl_quirks, window_w, window_h) == 0);
     if (!plat_sdl_gl_active) {
       fprintf(stderr, "warning: could not init GL.\n");
       plat_target.vout_method = 0;
@@ -172,7 +181,7 @@ int plat_sdl_change_video_mode(int w, int h, int force)
 
   old_fullscreen = plat_target.vout_fullscreen;
   if (plat_sdl_resize_cb != NULL)
-    plat_sdl_resize_cb(plat_sdl_screen->w, plat_sdl_screen->h);
+    plat_sdl_resize_cb(window_w, window_h);
 
   return 0;
 }
@@ -186,11 +195,7 @@ void plat_sdl_event_handler(void *event_)
   case SDL_VIDEORESIZE:
     //printf("resize %dx%d\n", event->resize.w, event->resize.h);
     if ((plat_target.vout_method != 0 || window_b) && !plat_target.vout_fullscreen)
-    {
-      int win_w = event->resize.w & ~3;
-      int win_h = event->resize.h & ~3;
-      plat_sdl_change_video_mode(win_w, win_h, 1);
-    }
+      plat_sdl_change_video_mode(event->resize.w, event->resize.h, 1);
     break;
   case SDL_ACTIVEEVENT:
     if (event->active.gain && !was_active) {
@@ -387,6 +392,14 @@ void plat_sdl_overlay_clear(void)
 int plat_sdl_is_windowed(void)
 {
   return window_b != 0;
+}
+
+void plat_sdl_get_window_size(int *w, int *h)
+{
+  if (w != NULL)
+    *w = window_w;
+  if (h != NULL)
+    *h = window_h;
 }
 
 int plat_sdl_is_fullscreen(void)
